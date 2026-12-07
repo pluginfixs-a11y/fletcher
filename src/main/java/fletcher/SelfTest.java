@@ -1,6 +1,7 @@
 package fletcher;
 
 import fletcher.mixin.AbstractArrowInvoker;
+import fletcher.mixin.WindChargeInvoker;
 import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.core.BlockPos;
@@ -22,6 +23,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.entity.projectile.hurtingprojectile.windcharge.AbstractWindCharge;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ClickAction;
 import net.minecraft.world.inventory.ContainerInput;
@@ -620,6 +622,10 @@ public final class SelfTest {
 		boolean ironRespectsAdventure;
 		boolean ironRespectsVeto;
 		boolean beeNestBreaks;
+		boolean windPushes;
+		boolean ricochetBounces;
+		boolean resinSlows;
+		boolean aquaHitsWater;
 		boolean ironFlight;
 		boolean explodesBlock;
 		boolean explodesEntity;
@@ -856,6 +862,89 @@ public final class SelfTest {
 			nestArrow.discard();
 			level.setBlock(nestPos, Blocks.AIR.defaultBlockState(), 3);
 
+			// ветер: взрыв ветра вместо попадания — камень цел (TRIGGER), стрела уничтожена.
+			// Сущность-цель не проверяем: свежие сущности до онбординга секций не видны взрыву
+			// (та же причина, что у дропа), поэтому проверяем ключ, поле миксина и сам факт взрыва
+			ItemStack gale = FletcherArrows.build(
+				new ItemStack(Items.FEATHER), new ItemStack(Items.STICK), new ItemStack(Items.IRON_NUGGET),
+				new ItemStack(Items.WIND_CHARGE));
+			level.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
+			Arrow windArrow = new Arrow(level, 0.0D, 201.0D, 0.0D, gale, new ItemStack(Items.BOW));
+			windArrow.setOwner(owner);
+			Field windFlag = AbstractArrow.class.getDeclaredField("fletcher$wind");
+			windFlag.setAccessible(true);
+			hitBlock(windArrow, new BlockHitResult(new Vec3(1000.5, 201.0, 1000.5), Direction.UP, stone, false));
+			// калькулятор должен быть именно из WindCharge: у базового отбрасывание 1.0, у него 1.22
+			Pig windTarget = pig(level, spawned);
+			float windKnockback = WindChargeInvoker.fletcher$windCalculator().getKnockbackMultiplier(windTarget);
+			float baseKnockback = AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR.getKnockbackMultiplier(windTarget);
+			windPushes = windFlag.getBoolean(windArrow) && windArrow.isRemoved()
+				&& level.getBlockState(stone).is(Blocks.STONE) && windKnockback > baseKnockback;
+			windArrow.discard();
+			level.setBlock(stone, Blocks.AIR.defaultBlockState(), 3);
+
+			// слизь: два отскока от блока, третий раз — обычное застревание
+			ItemStack bouncy = FletcherArrows.build(
+				new ItemStack(Items.FEATHER), new ItemStack(Items.STICK), new ItemStack(Items.IRON_NUGGET),
+				new ItemStack(Items.SLIME_BALL));
+			level.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
+			Arrow springy = new Arrow(level, 1000.5D, 201.0D, 1000.5D, bouncy, new ItemStack(Items.BOW));
+			BlockHitResult floor = new BlockHitResult(new Vec3(1000.5, 201.0, 1000.5), Direction.UP, stone, false);
+			springy.setDeltaMovement(0.0D, -1.0D, 0.0D);
+			hitBlock(springy, floor);
+			double firstBounce = springy.getDeltaMovement().y;
+			boolean firstAirborne = !inGround(springy);
+			// обратный ход: к следующему касанию стрела летит вниз уже медленнее (0.7 от отскока)
+			springy.setDeltaMovement(0.0D, -0.7D, 0.0D);
+			hitBlock(springy, floor);
+			double secondBounce = springy.getDeltaMovement().y;
+			boolean secondAirborne = !inGround(springy);
+			hitBlock(springy, floor);
+			ricochetBounces = firstAirborne && secondAirborne
+				&& firstBounce > 0.5D && secondBounce > 0.3D && secondBounce < firstBounce
+				&& inGround(springy) && springy.getDeltaMovement().lengthSqr() < 1.0E-6;
+			springy.discard();
+			level.setBlock(stone, Blocks.AIR.defaultBlockState(), 3);
+
+			// смола: Slowness II на 3 с — обычный зельевой эффект, клиент рисует сам
+			ItemStack sticky = FletcherArrows.build(
+				new ItemStack(Items.FEATHER), new ItemStack(Items.STICK), new ItemStack(Items.RESIN_CLUMP));
+			Arrow slowArrow = new Arrow(level, 0.0D, 128.0D, 0.0D, sticky, new ItemStack(Items.BOW));
+			Pig slowed = pig(level, spawned);
+			slowArrow.setDeltaMovement(1.0, 0.0, 0.0);
+			hit(slowArrow, slowed);
+			resinSlows = slowed.hasEffect(MobEffects.SLOWNESS)
+				&& slowed.getEffect(MobEffects.SLOWNESS).getAmplifier() == 1
+				&& slowed.getEffect(MobEffects.SLOWNESS).getDuration() >= 50
+				&& slowed.getEffect(MobEffects.SLOWNESS).getDuration() <= 100;
+			slowArrow.discard();
+
+			// призмарин: +50% по тегу #aquatic, на суше — обычная стрела; в воде инерция 1.0
+			ItemStack watery = FletcherArrows.build(
+				new ItemStack(Items.FEATHER), new ItemStack(Items.STICK), new ItemStack(Items.PRISMARINE_SHARD));
+			LivingEntity squid = EntityTypes.SQUID.create(level, EntitySpawnReason.COMMAND);
+			squid.setPos(10.5D, 128.0D, 10.5D);
+			level.addFreshEntity(squid);
+			spawned.add(squid);
+			Pig dry = pig(level, spawned);
+			Arrow waterArrow = new Arrow(level, 0.0D, 128.0D, 0.0D, watery, new ItemStack(Items.BOW));
+			waterArrow.setDeltaMovement(1.0, 0.0, 0.0);
+			float squidBefore = squid.getHealth();
+			hit(waterArrow, squid);
+			float squidLoss = squidBefore - squid.getHealth();
+			float waterInertiaValue = waterInertia(waterArrow);
+			// база после попадания возвращена: иначе следующая цель пробоя получила бы +50% тоже
+			boolean aquaRestored = Math.abs(damage(waterArrow) - FletcherArrows.BASE_DAMAGE) < 1.0E-6F;
+			waterArrow.discard();
+			Arrow landArrow = new Arrow(level, 0.0D, 128.0D, 0.0D, watery, new ItemStack(Items.BOW));
+			landArrow.setDeltaMovement(1.0, 0.0, 0.0);
+			float dryBefore = dry.getHealth();
+			hit(landArrow, dry);
+			float dryLoss = dryBefore - dry.getHealth();
+			landArrow.discard();
+			aquaHitsWater = squidLoss > dryLoss + 0.5F
+				&& Math.abs(waterInertiaValue - 1.0F) < 1.0E-6F && aquaRestored;
+
 			// настоящий полёт: проверяется не только прямой вызов onHitBlock, но и то, что стрела
 			// долетает сама, ломает блок и исчезает в тике попадания. Столб над целью чистим:
 			// на тестовом мире с высоким рельефом стрела иначе воткнулась бы в него.
@@ -1000,12 +1089,16 @@ public final class SelfTest {
 				values.putFloat(FletcherArrows.KEY_GRAVITY, 0.0001F);
 				values.putInt(FletcherArrows.KEY_GLOW, 99_999);
 				values.putFloat(FletcherArrows.KEY_KNOCKBACK, 99.0F);
+				values.putInt(FletcherArrows.KEY_SLOW, 99_999);
+				values.putInt(FletcherArrows.KEY_BOUNCE, 99);
 				root.put(FletcherArrows.NBT_ROOT, values);
 			});
 			clampedSpecials = FletcherArrows.igniteOf(forgedSpecial) == 30.0F
 				&& Math.abs(FletcherArrows.gravityOf(forgedSpecial) - 0.005F) < 1.0E-6F
 				&& FletcherArrows.glowOf(forgedSpecial) == 1200
-				&& Math.abs(FletcherArrows.knockbackOf(forgedSpecial) - 2.0F) < 1.0E-6F;
+				&& Math.abs(FletcherArrows.knockbackOf(forgedSpecial) - 2.0F) < 1.0E-6F
+				&& FletcherArrows.slowOf(forgedSpecial) == 100
+				&& FletcherArrows.bouncesOf(forgedSpecial) == FletcherArrows.MAX_BOUNCES;
 		} finally {
 			for (Entity entity : spawned) {
 				entity.discard();
@@ -1031,13 +1124,15 @@ public final class SelfTest {
 				+ "слиток -50% {}, слиток ломает {}, слиток расходуется {}, неломаемое цело {}, прочное цело {}, "
 				+ "без владельца не ломает {}, граница мира {}, приключение {}, вето {}, улей {}, в полёте {}, "
 				+ "порох блок {}, порох сущность {}, порох полёт {}, огненный взрыв {}, "
-				+ "алмаз пробивание {}, лор {}, без свойств у дешёвых {}, зажим подделки {}, обычная стрела {}",
+				+ "алмаз пробивание {}, лор {}, без свойств у дешёвых {}, зажим подделки {}, "
+				+ "ветер {}, слизь {}, смола {}, призмарин {}, обычная стрела {}",
 			ok(glide), ok(lit), burntTicks, ok(glows), push, vanillaPush, ok(noEffectInIFrames),
 			ok(ownerlessBurns), ok(noDownPush), ok(firePlaced), ok(fireRespectsOwner),
 			ok(ironHalves), ok(ironBreaks), ok(ironSpends), ok(ironSparesUnbreakable),
 			ok(ironSparesDurable), ok(ironRespectsOwner), ok(ironRespectsBorder), ok(ironRespectsAdventure),
 			ok(ironRespectsVeto), ok(beeNestBreaks), ok(ironFlight), ok(explodesBlock), ok(explodesEntity), ok(explodesFlight), ok(explodesFireWire),
 			ok(diamondPierce), ok(loreLines), ok(noSpecialForCheap), ok(clampedSpecials),
+			ok(windPushes), ok(ricochetBounces), ok(resinSlows), ok(aquaHitsWater),
 			ok(vanillaPlain));
 		return glide && lit && ignites && glows && push > vanillaPush + 0.5 && noEffectInIFrames
 			&& ownerlessBurns && noDownPush && firePlaced && fireRespectsOwner
@@ -1045,6 +1140,7 @@ public final class SelfTest {
 			&& ironRespectsOwner && ironRespectsBorder && ironRespectsAdventure && ironRespectsVeto
 			&& beeNestBreaks && ironFlight
 			&& explodesBlock && explodesEntity && explodesFlight && explodesFireWire
+			&& windPushes && ricochetBounces && resinSlows && aquaHitsWater
 			&& diamondPierce && loreLines && noSpecialForCheap && clampedSpecials && vanillaPlain;
 	}
 
@@ -1286,6 +1382,18 @@ public final class SelfTest {
 		Method onHit = AbstractArrow.class.getDeclaredMethod("onHitBlock", BlockHitResult.class);
 		onHit.setAccessible(true);
 		onHit.invoke(arrow, hit);
+	}
+
+	private static boolean inGround(AbstractArrow arrow) throws ReflectiveOperationException {
+		Method method = AbstractArrow.class.getDeclaredMethod("isInGround");
+		method.setAccessible(true);
+		return (boolean) method.invoke(arrow);
+	}
+
+	private static float waterInertia(AbstractArrow arrow) throws ReflectiveOperationException {
+		Method method = AbstractArrow.class.getDeclaredMethod("getWaterInertia");
+		method.setAccessible(true);
+		return (float) method.invoke(arrow);
 	}
 
 	private static float drag(AbstractArrow arrow) throws ReflectiveOperationException {

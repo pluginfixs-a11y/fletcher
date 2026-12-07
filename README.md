@@ -15,8 +15,8 @@ not know the id. The title is `{"translate": "fletcher.table", "fallback": "Ст
 |---|---|---|
 | 0 | feather | feather, paper, leather, phantom membrane |
 | 1 | shaft | stick, bamboo, blaze rod, bone |
-| 2 | head | flint, copper/iron/gold nugget, iron ingot, amethyst shard, diamond |
-| 3 | addon (optional) | gunpowder |
+| 2 | head | flint, copper/iron/gold nugget, iron ingot, amethyst shard, diamond, resin clump, prismarine shard |
+| 3 | addon (optional) | gunpowder, wind charge, slime ball |
 | 4 | result: 4 arrows per set | — |
 
 The order is strict: a slot takes only its own role. A part of the wrong role does not go in by
@@ -63,11 +63,13 @@ damage in the tooltip only confused, because real damage is base × impact speed
 | | gold nugget | +1 | 0 | 2 |
 | | amethyst shard | +1 | +0.0020 | 0 |
 | | diamond | +2.5 | 0 | 3 |
+| | resin clump | 0 | 0 | 0 |
+| | prismarine shard | 0 | 0 | 0 |
 
 ## Special properties
 
 Numbers alone made one part strictly better than another (gold was the cheap piercing, bone beat the
-stick for free). Seven materials now do something a number cannot, and the budget parts (paper, bamboo,
+stick for free). Nine materials now do something a number cannot, and the budget parts (paper, bamboo,
 stick) deliberately get nothing — they stay the cheap filler:
 
 | part | item | effect |
@@ -79,13 +81,17 @@ stick) deliberately get nothing — they stay the cheap filler:
 | head | amethyst shard | the target glows for 8 s — you can see it through walls and track it |
 | head | iron ingot | breaks blocks with destroy speed ≤ 10 (stone, ores, storage blocks, heavy core) and is consumed; obsidian, netherite, ender chest and harder stay intact |
 | head | diamond | piercing 3 (the ceiling that used to be unreachable) |
+| head | resin clump | Slowness II for 3 s — the sticky tip slows what it hits |
+| head | prismarine shard | no water drag (inertia 1.0 instead of 0.6) and +50% damage against `#minecraft:aquatic` |
 
 Specials stack: membrane + blaze rod is a gliding fire arrow, amethyst + piercing 3 lights up a whole
 line of mobs. They travel in the arrow's own `custom_data.fletcher` (`ignite`, `gravity`, `glow`,
-`fire`, `break`, `knockback`), so an old arrow without those keys is simply a plain fletcher arrow, and
-every number read is clamped to what an honest arrow can do (ignite ≤ 30 s, gravity 0.005..0.05, glow ≤
-1200 ticks, knockback ≤ 2 = Punch II — Punch on the bow adds on top by itself). The two flags (`fire`,
-`break`) have nothing to clamp: forging them takes `/give` or creative, i.e. an operator.
+`fire`, `break`, `knockback`, `slow`, `aqua`, plus the addon keys `explode`, `wind`, `bounce`), so an
+old arrow without those keys is simply a plain fletcher arrow, and every number read is clamped to
+what an honest arrow can do (ignite ≤ 30 s, gravity 0.005..0.05, glow ≤ 1200 ticks, knockback ≤ 2 =
+Punch II, slow ≤ 100 ticks = 5 s, bounce 0..2 — Punch on the bow adds on top by itself). The flags
+(`fire`, `break`, `aqua`, `wind`, `explode`) have nothing to clamp: forging them takes `/give` or
+creative, i.e. an operator.
 
 On-hit specials hang off `doPostHurtEffects`, which vanilla calls only inside the branch where the
 damage actually went through. So the second arrow of a multishot volley, an arrow stopped by i-frames,
@@ -135,6 +141,8 @@ Slot 3 takes one optional addon and changes no stats; an empty slot is a normal 
 | addon | item | effect |
 |---|---|---|
 | gunpowder | gunpowder | explodes on contact with a block or an entity, destroys the arrow |
+| wind charge | wind charge | a vanilla wind burst — knockback only, no damage and no broken blocks |
+| slime ball | slime ball | ricochets off blocks twice before sticking |
 
 **Gunpowder** replaces the ordinary hit: the arrow deals no separate arrow damage and applies no
 on-hit part specials, it just explodes and is spent. Explosion power is 0.8 — the ghast's
@@ -152,6 +160,20 @@ A fiery part in the set makes the blast itself fiery: with a **blaze rod** shaft
 Like the block damage, that fire is not gated by `mobGriefing` (`ServerExplosion.createFire` has no
 gamerule check), which follows the same "blocks always break" rule. A set with a membrane feather and
 gunpowder stays a plain blast and keeps its "almost no gravity" special.
+
+**Wind charge** copies `WindCharge#explode` exactly: the same `ExplosionDamageCalculator` (no entity
+damage), radius 1.2 and `ExplosionInteraction.TRIGGER`, so blocks are never touched and nothing is set
+on fire — the burst only throws entities around with the vanilla gust particles and sound. Like
+gunpowder it replaces the hit and is spent, so piercing and on-hit part specials do not apply, and the
+lore reads `Ветер: отбрасывает в радиусе 1.2` instead of damage/piercing. A forged arrow carrying both
+`explode` and `wind` explodes once, with gunpowder taking priority.
+
+**Slime ball** makes the arrow bounce instead of sticking: on a block contact the velocity is reflected
+around the face normal (`v' = v − 2(v·n)n`) and keeps 70%, and the arrow is nudged 0.05 out of the
+block so the next tick does not see it inside the collision shape. Two bounces are allowed; the third
+contact is an ordinary vanilla stick, sound and pickup included. Entities are not bounced — a hit
+still damages and can pierce as usual. An **iron ingot** head takes priority: the arrow does not
+bounce, it breaks the block and is spent, as described above.
 
 Arrows crafted before 1.5.0 may still carry the removed `harpoon` tag and the old
 «Притягивает к блоку» name/lore: nothing reads that tag any more, so they fly as ordinary fletcher

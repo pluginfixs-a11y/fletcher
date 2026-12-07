@@ -58,6 +58,14 @@ public final class FletcherArrows {
 	public static final String KEY_EXPLODE_FIRE = "explode_fire";
 	/** Сила отбрасывания в единицах зачарования «Удар» (2 уровня = 2.0). */
 	public static final String KEY_KNOCKBACK = "knockback";
+	/** Тики замедления цели (Slowness II); 0 — нет. */
+	public static final String KEY_SLOW = "slow";
+	/** 1 — стрела не тормозит в воде и бьёт водных мобов сильнее. */
+	public static final String KEY_AQUA = "aqua";
+	/** 1 — взрыв ветра вместо попадания, стрела уничтожается. */
+	public static final String KEY_WIND = "wind";
+	/** Сколько отскоков от блоков осталось; 0 — обычное застревание. */
+	public static final String KEY_BOUNCE = "bounce";
 
 	/** Ванильный коэффициент инерции стрелы: {@code AbstractArrow.getAirDrag()}. */
 	public static final float BASE_DRAG = 0.99F;
@@ -68,6 +76,12 @@ public final class FletcherArrows {
 	public static final float EXPLOSION_POWER = 0.8F;
 	/** Урон взрыва по сущностям множитель: блоки остаются на 0.8, сущности бьются вдвое сильнее. */
 	public static final float EXPLOSION_ENTITY_MULTIPLIER = 2.0F;
+	/** Сколько раз слизневая стрела отскакивает от блока, прежде чем воткнуться. */
+	public static final int MAX_BOUNCES = 2;
+	/** Сколько скорости остаётся после отскока. */
+	public static final float BOUNCE_KEEP = 0.7F;
+	/** Бонус призмариновой стрелы по водным мобам. */
+	public static final float AQUA_DAMAGE_MULTIPLIER = 1.5F;
 
 	private static final float MIN_DRAG = 0.975F;
 	private static final float MAX_DRAG = 0.997F;
@@ -87,13 +101,15 @@ public final class FletcherArrows {
 	private static final int MAX_READ_GLOW = 1200;
 	/** Отбрасывание зажимаем ровно по честному максимуму (кость = «Удар II»): «Удар» на луке добавится сам. */
 	private static final float MAX_READ_KNOCKBACK = 2.0F;
+	/** Замедление: 100 тиков (5 с) — потолок чтения, честная смола даёт 60. */
+	private static final int MAX_READ_SLOW = 100;
 
 	private static final Map<Item, Part> FEATHERS = new HashMap<>();
 	private static final Map<Item, Part> SHAFTS = new HashMap<>();
 	private static final Map<Item, Part> HEADS = new HashMap<>();
 	/** Особые свойства: только у стоящих материалов, у «дешёвых» (бумага, бамбук) их нет. */
 	private static final Map<Item, Special> SPECIALS = new HashMap<>();
-	/** Добавки слота 3: пока только порох. */
+	/** Добавки слота 3: порох, заряд ветра, слизь. */
 	private static final Map<Item, Addon> ADDONS = new HashMap<>();
 	private static final List<Item> FEATHER_ITEMS;
 	private static final List<Item> SHAFT_ITEMS;
@@ -121,22 +137,32 @@ public final class FletcherArrows {
 		HEADS.put(Items.GOLD_NUGGET, new Part(1.0F, 0.0F, 2, "золото"));
 		HEADS.put(Items.AMETHYST_SHARD, new Part(1.0F, 0.0020F, 0, "аметист"));
 		HEADS.put(Items.DIAMOND, new Part(2.5F, 0.0F, 3, "алмаз"));
+		HEADS.put(Items.RESIN_CLUMP, new Part(0.0F, 0.0F, 0, "смола"));
+		HEADS.put(Items.PRISMARINE_SHARD, new Part(0.0F, 0.0F, 0, "призмарин"));
 
 		// Особые свойства. Цифры — не «на глаз»: 10 с горения вдвое длиннее ванильных 5 от Flame,
 		// 2.0 отбрасывания — ровно «Удар II» (base 1.0 + 1.0 за уровень), 0.025 гравитации — половина
 		// ванильных 0.05, подсветка 160 тиков = 8 с.
-		SPECIALS.put(Items.BLAZE_ROD, new Special(10.0F, 0.0F, 0, false, 0.0F, false, "Поджигает 10 с"));
-		SPECIALS.put(Items.PHANTOM_MEMBRANE, new Special(0.0F, 0.025F, 0, false, 0.0F, false, "Почти не падает"));
-		SPECIALS.put(Items.AMETHYST_SHARD, new Special(0.0F, 0.0F, 160, false, 0.0F, false, "Подсвечивает 8 с"));
-		SPECIALS.put(Items.FLINT, new Special(0.0F, 0.0F, 0, true, 0.0F, false, "Поджигает блок"));
-		SPECIALS.put(Items.BONE, new Special(0.0F, 0.0F, 0, false, 2.0F, false, "Отбрасывает как «Удар II»"));
+		SPECIALS.put(Items.BLAZE_ROD, new Special(10.0F, 0.0F, 0, false, 0.0F, false, 0, false, "Поджигает 10 с"));
+		SPECIALS.put(Items.PHANTOM_MEMBRANE, new Special(0.0F, 0.025F, 0, false, 0.0F, false, 0, false, "Почти не падает"));
+		SPECIALS.put(Items.AMETHYST_SHARD, new Special(0.0F, 0.0F, 160, false, 0.0F, false, 0, false, "Подсвечивает 8 с"));
+		SPECIALS.put(Items.FLINT, new Special(0.0F, 0.0F, 0, true, 0.0F, false, 0, false, "Поджигает блок"));
+		SPECIALS.put(Items.BONE, new Special(0.0F, 0.0F, 0, false, 2.0F, false, 0, false, "Отбрасывает как «Удар II»"));
 		// слиток стоит вдвое дешевле урона (-1.0 = половина ванильной базы) и ломает обычный блок
 		// (прочность до 10), не глядя на инструмент; твёрже и неломаемое — нет.
 		// Цена — сама стрела, после попадания её не подобрать
-		SPECIALS.put(Items.IRON_INGOT, new Special(0.0F, 0.0F, 0, false, 0.0F, true, "Ломает блок, расходуясь"));
+		SPECIALS.put(Items.IRON_INGOT, new Special(0.0F, 0.0F, 0, false, 0.0F, true, 0, false, "Ломает блок, расходуясь"));
+		// смола липнет: Slowness II на 3 с (60 тиков). Призмарин — вода: своя инерция 1.0 в воде
+		// и +50% урона по тегу #aquatic; на суше это обычная стрела
+		SPECIALS.put(Items.RESIN_CLUMP, new Special(0.0F, 0.0F, 0, false, 0.0F, false, 60, false, "Slowness II на 3 с"));
+		SPECIALS.put(Items.PRISMARINE_SHARD, new Special(0.0F, 0.0F, 0, false, 0.0F, false, 0, true, "В воде не тормозит, +50% по водным"));
 
-		ADDONS.put(Items.GUNPOWDER, new Addon(Items.GUNPOWDER, "gunpowder", "порох",
-			"Взрывается при попадании", true));
+		ADDONS.put(Items.GUNPOWDER, new Addon("gunpowder", "порох",
+			"Взрывается при попадании", AddonType.EXPLODE));
+		ADDONS.put(Items.WIND_CHARGE, new Addon("wind_charge", "заряд ветра",
+			"Взрыв ветра: отбрасывает", AddonType.WIND));
+		ADDONS.put(Items.SLIME_BALL, new Addon("slime_ball", "слизь",
+			"Отскакивает от блоков", AddonType.BOUNCE));
 
 		FEATHER_ITEMS = List.copyOf(FEATHERS.keySet());
 		SHAFT_ITEMS = List.copyOf(SHAFTS.keySet());
@@ -150,13 +176,26 @@ public final class FletcherArrows {
 	public record Part(float damage, float drag, int pierce, String label) {
 	}
 
-	/** Добавка слота 3: порох. Статы не меняет, включает свой спецэффект. */
-	public record Addon(Item item, String key, String label, String effect, boolean explode) {
-		public static final Addon NONE = new Addon(Items.AIR, "none", "", "", false);
+	/** Добавка слота 3: порох, заряд ветра или слизь. Статы не меняет, включает свой спецэффект. */
+	public record Addon(String key, String label, String effect, AddonType type) {
+		public static final Addon NONE = new Addon("none", "", "", AddonType.NONE);
 
 		public boolean isEmpty() {
-			return this.item == Items.AIR;
+			return this.type == AddonType.NONE;
 		}
+
+		/** Заменяет ли добавка обычное попадание (порох, ветер): пробой и on-hit свойства не сработают. */
+		public boolean replacesHit() {
+			return this.type == AddonType.EXPLODE || this.type == AddonType.WIND;
+		}
+	}
+
+	/** Что делает добавка. Ветка одна на стрелу, поэтому тип, а не набор флагов. */
+	public enum AddonType {
+		NONE,
+		EXPLODE,
+		WIND,
+		BOUNCE
 	}
 
 	/**
@@ -166,12 +205,12 @@ public final class FletcherArrows {
 	 * в таблицы предметов на каждый тик, а читал уже посчитанное (и зажимал при чтении).
 	 */
 	public record Special(float ignite, float gravity, int glow, boolean fire, float knockback, boolean breaksBlock,
-		String label) {
-		public static final Special NONE = new Special(0.0F, 0.0F, 0, false, 0.0F, false, "");
+		int slow, boolean aqua, String label) {
+		public static final Special NONE = new Special(0.0F, 0.0F, 0, false, 0.0F, false, 0, false, "");
 
 		public boolean isEmpty() {
 			return this.ignite <= 0.0F && this.gravity <= 0.0F && this.glow <= 0 && !this.fire
-				&& this.knockback <= 0.0F && !this.breaksBlock;
+				&& this.knockback <= 0.0F && !this.breaksBlock && this.slow <= 0 && !this.aqua;
 		}
 	}
 
@@ -277,7 +316,7 @@ public final class FletcherArrows {
 
 	/**
 	 * Собирает стрелу из трёх обязательных слотов (оперение, древко, наконечник) и необязательной
-	 * добавки (порох). Любой пустой или чужой обязательный слот — {@link ItemStack#EMPTY}.
+	 * добавки (порох, заряд ветра или слизь). Любой пустой или чужой обязательный слот — {@link ItemStack#EMPTY}.
 	 */
 	public static ItemStack build(ItemStack featherStack, ItemStack shaftStack, ItemStack headStack) {
 		return build(featherStack, shaftStack, headStack, ItemStack.EMPTY);
@@ -293,6 +332,9 @@ public final class FletcherArrows {
 		}
 
 		Addon addon = addonOf(addonStack);
+		boolean explodes = addon.type() == AddonType.EXPLODE;
+		boolean wind = addon.type() == AddonType.WIND;
+		boolean bounces = addon.type() == AddonType.BOUNCE;
 		float drag = Mth.clamp(BASE_DRAG + feather.drag() + shaft.drag() + head.drag(), MIN_DRAG, MAX_DRAG);
 		float damage = Math.min(MAX_READ_DAMAGE,
 			Math.max(MIN_DAMAGE, BASE_DAMAGE + feather.damage() + shaft.damage() + head.damage()));
@@ -301,12 +343,12 @@ public final class FletcherArrows {
 		Special shaftSpecial = specialOf(shaftStack);
 		Special headSpecial = specialOf(headStack);
 		Special special = combine(featherSpecial, shaftSpecial, headSpecial);
-		// порох заменяет обычное попадание: пробивание и on-hit свойства не сработают.
-		// Горящая часть (огненный стержень) делает сам взрыв огненным.
-		boolean explodeFire = addon.explode() && special.ignite() > 0.0F;
-		if (addon.explode()) {
+		// порох и ветер заменяют обычное попадание: пробивание и on-hit свойства не сработают.
+		// Горящая часть (огненный стержень) делает огненным только взрыв пороха, не ветер.
+		boolean explodeFire = explodes && special.ignite() > 0.0F;
+		if (addon.replacesHit()) {
 			pierce = 0;
-			special = new Special(0.0F, special.gravity(), 0, false, 0.0F, false, "");
+			special = new Special(0.0F, special.gravity(), 0, false, 0.0F, false, 0, false, "");
 		}
 
 		ItemStack out = new ItemStack(Items.ARROW, ARROWS_PER_CRAFT);
@@ -334,11 +376,23 @@ public final class FletcherArrows {
 		if (special.knockback() > 0.0F) {
 			tag.putFloat(KEY_KNOCKBACK, special.knockback());
 		}
-		if (addon.explode()) {
+		if (special.slow() > 0) {
+			tag.putInt(KEY_SLOW, special.slow());
+		}
+		if (special.aqua()) {
+			tag.putBoolean(KEY_AQUA, true);
+		}
+		if (explodes) {
 			tag.putBoolean(KEY_EXPLODE, true);
 			if (explodeFire) {
 				tag.putBoolean(KEY_EXPLODE_FIRE, true);
 			}
+		}
+		if (wind) {
+			tag.putBoolean(KEY_WIND, true);
+		}
+		if (bounces) {
+			tag.putInt(KEY_BOUNCE, MAX_BOUNCES);
 		}
 		CustomData.update(DataComponents.CUSTOM_DATA, out, root -> root.put(NBT_ROOT, tag));
 
@@ -347,23 +401,25 @@ public final class FletcherArrows {
 			Component.literal("Стрела · " + head.label() + " / " + feather.label() + suffix)
 				.withStyle(pierce > 0 || special.glow() > 0 ? ChatFormatting.AQUA : ChatFormatting.WHITE));
 		List<Component> lore = new ArrayList<>();
-		// взрыв заменяет обычный урон; абсолютный урон наконечника тут ничего не значит
-		lore.add(Component.literal(addon.explode()
+		// взрыв и ветер заменяют обычный урон; абсолютный урон наконечника тут ничего не значит
+		lore.add(Component.literal(wind
+			? "Ветер: отбрасывает в радиусе 1.2"
+			: explodes
 			? "Взрыв: " + EXPLOSION_POWER + (explodeFire ? " (огонь)" : "")
 			: "Урон: " + damagePercent(damage)).withStyle(ChatFormatting.GRAY));
 		// таблица процентов снята с ванильной гравитации: при своей (мембрана) она врёт в меньшую сторону
 		lore.add(Component.literal(special.gravity() > 0.0F
 			? "Дальность: " + rangePercent(drag) + " по инерции и почти не падает"
 			: "Дальность: " + rangePercent(drag)).withStyle(ChatFormatting.GRAY));
-		if (!addon.explode()) {
+		if (!addon.replacesHit()) {
 			lore.add(Component.literal("Пробивание: " + pierce).withStyle(ChatFormatting.GRAY));
 		}
 		for (Special used : new Special[]{featherSpecial, shaftSpecial, headSpecial}) {
 			if (used.isEmpty()) {
 				continue;
 			}
-			// у взрывной стрелы остаются только свойства полёта (гравитация мембраны)
-			if (addon.explode() && used.gravity() <= 0.0F) {
+			// у взрывной и ветряной стрелы остаются только свойства полёта (гравитация мембраны)
+			if (addon.replacesHit() && used.gravity() <= 0.0F) {
 				continue;
 			}
 			lore.add(Component.literal(used.label()).withStyle(ChatFormatting.GOLD));
@@ -378,7 +434,7 @@ public final class FletcherArrows {
 		return out;
 	}
 
-	/** Сводит особые свойства трёх частей: горение/подсветка/отбрасывание — сильнейшее, гравитация — минимальная. */
+	/** Сводит особые свойства трёх частей: горение/подсветка/отбрасывание/замедление — сильнейшее, гравитация — минимальная. */
 	private static Special combine(Special first, Special second, Special third) {
 		float ignite = 0.0F;
 		float gravity = 0.0F;
@@ -386,17 +442,21 @@ public final class FletcherArrows {
 		boolean fire = false;
 		float knockback = 0.0F;
 		boolean breaksBlock = false;
+		int slow = 0;
+		boolean aqua = false;
 		for (Special part : new Special[]{first, second, third}) {
 			ignite = Math.max(ignite, part.ignite());
 			glow = Math.max(glow, part.glow());
 			knockback = Math.max(knockback, part.knockback());
+			slow = Math.max(slow, part.slow());
 			fire |= part.fire();
 			breaksBlock |= part.breaksBlock();
+			aqua |= part.aqua();
 			if (part.gravity() > 0.0F) {
 				gravity = gravity <= 0.0F ? part.gravity() : Math.min(gravity, part.gravity());
 			}
 		}
-		return new Special(ignite, gravity, glow, fire, knockback, breaksBlock, "");
+		return new Special(ignite, gravity, glow, fire, knockback, breaksBlock, slow, aqua, "");
 	}
 
 	/** Коэффициент инерции конкретной стрелы; 0 — если стрела ванильная. */
@@ -506,6 +566,36 @@ public final class FletcherArrows {
 			return 0.0F;
 		}
 		return Math.min(value, MAX_READ_KNOCKBACK);
+	}
+
+	/** Тики замедления цели (Slowness II); 0 — нет. */
+	public static int slowOf(ItemStack arrow) {
+		CompoundTag tag = dataOf(arrow);
+		if (tag == null) {
+			return 0;
+		}
+		return Mth.clamp(tag.getIntOr(KEY_SLOW, 0), 0, MAX_READ_SLOW);
+	}
+
+	/** Не тормозит ли стрела в воде и бьёт ли водных мобов сильнее. */
+	public static boolean aquaOf(ItemStack arrow) {
+		CompoundTag tag = dataOf(arrow);
+		return tag != null && tag.getBooleanOr(KEY_AQUA, false);
+	}
+
+	/** Взрыв ветра вместо попадания (стрела уничтожается). */
+	public static boolean windOf(ItemStack arrow) {
+		CompoundTag tag = dataOf(arrow);
+		return tag != null && tag.getBooleanOr(KEY_WIND, false);
+	}
+
+	/** Сколько отскоков от блоков осталось; 0 — обычное застревание. */
+	public static int bouncesOf(ItemStack arrow) {
+		CompoundTag tag = dataOf(arrow);
+		if (tag == null) {
+			return 0;
+		}
+		return Mth.clamp(tag.getIntOr(KEY_BOUNCE, 0), 0, MAX_BOUNCES);
 	}
 
 	/** Наша ли это стрела (маркер {@code fletcher} в custom_data). */

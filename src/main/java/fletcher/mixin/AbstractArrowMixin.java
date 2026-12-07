@@ -5,13 +5,16 @@ import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.advancements.triggers.CriteriaTriggers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.EnchantmentTags;
+import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.util.Util;
+import net.minecraft.util.random.WeightedList;
 import net.minecraft.world.Containers;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -84,6 +87,19 @@ public abstract class AbstractArrowMixin {
 	private boolean fletcher$explodeFire;
 	@Unique
 	private float fletcher$knockback;
+	@Unique
+	private int fletcher$slow;
+	@Unique
+	private boolean fletcher$aqua;
+	@Unique
+	private boolean fletcher$wind;
+	@Unique
+	private int fletcher$bounce;
+	/** База до бонуса призмарина: после попадания возвращаем, иначе пробой бил бы всё сильнее. */
+	@Unique
+	private double fletcher$baseBeforeAqua;
+	@Unique
+	private boolean fletcher$aquaBoosted;
 	@Unique
 	private boolean fletcher$applied;
 	/** Взрыв бьёт сущности вдвое сильнее, не меняя урон по блокам. */
@@ -181,6 +197,126 @@ public abstract class AbstractArrowMixin {
 		ci.cancel();
 	}
 
+	/**
+	 * Ветер: ванильный взрыв ветра вместо попадания — только отбрасывание, без урона и без
+	 * разрушения блоков ({@code ExplosionInteraction.TRIGGER}). Калькулятор берётся у самого
+	 * {@code WindCharge}: в базовом классе лежит другой, с отбрасыванием 1.0 вместо 1.22.
+	 * Порох главнее: подделанная стрела с двумя ключами не должна рвать дважды.
+	 */
+	@Inject(method = "onHitEntity", at = @At("HEAD"), cancellable = true)
+	private void fletcher$windOnEntity(EntityHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$wind || this.fletcher$explode) {
+			return;
+		}
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel)) {
+			return;
+		}
+		fletcher$burst(hit.getLocation());
+		ci.cancel();
+	}
+
+	@Inject(method = "onHitBlock", at = @At("HEAD"), cancellable = true)
+	private void fletcher$windOnBlock(BlockHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$wind || this.fletcher$explode) {
+			return;
+		}
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel)) {
+			return;
+		}
+		fletcher$burst(hit.getLocation());
+		ci.cancel();
+	}
+
+	@Unique
+	private void fletcher$burst(Vec3 at) {
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel level)) {
+			return;
+		}
+		level.explode(self, null, WindChargeInvoker.fletcher$windCalculator(), at.x, at.y, at.z,
+			1.2F, false, Level.ExplosionInteraction.TRIGGER,
+			ParticleTypes.GUST_EMITTER_SMALL, ParticleTypes.GUST_EMITTER_LARGE, WeightedList.of(),
+			SoundEvents.WIND_CHARGE_BURST);
+		self.discard();
+	}
+
+	/**
+	 * Слизь: отскок от блока вместо застревания. Вектор отражается по нормали грани
+	 * ({@code v' = v - 2(v·n)n}) и теряет 30% скорости; стрелу выносит на 0.05 из блока, иначе
+	 * следующий тик увидит её внутри коллизии и всё равно воткнёт. Когда отскоки кончились,
+	 * работает ванильное застревание — включая звук и подбираемость.
+	 * <p>
+	 * Железный наконечник главнее: он ломает блок и расходуется, поэтому с ним отскока нет.
+	 * <p>
+	 * ponytail: остаток отскоков живёт только в поле миксина; после выгрузки/загрузки чанка
+	 * {@code applySpec} снова прочтёт «2» из стека. Стрела в полёте чанк не переживает, а
+	 * воткнувшаяся теряет счётчик только если блок под ней исчезнет. Правится записью остатка
+	 * в {@code getPickupItemStackOrigin()} в том же месте, где декремент.
+	 */
+	@Inject(method = "onHitBlock", at = @At("HEAD"), cancellable = true)
+	private void fletcher$ricochet(BlockHitResult hit, CallbackInfo ci) {
+		if (this.fletcher$bounce <= 0 || this.fletcher$explode || this.fletcher$wind || this.fletcher$breaks) {
+			return;
+		}
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel)) {
+			return;
+		}
+		Direction direction = hit.getDirection();
+		Vec3 normal = new Vec3(direction.getStepX(), direction.getStepY(), direction.getStepZ());
+		Vec3 motion = self.getDeltaMovement();
+		Vec3 bounced = motion.subtract(normal.scale(2.0 * motion.dot(normal)))
+			.scale(FletcherArrows.BOUNCE_KEEP);
+		if (bounced.lengthSqr() < 1.0E-4) {
+			return;
+		}
+		this.fletcher$bounce--;
+		self.setPos(hit.getLocation().add(normal.scale(0.05)));
+		self.setDeltaMovement(bounced);
+		// ваниль гасит крит при касании блока; отскок — тоже касание
+		self.setCritArrow(false);
+		self.playSound(SoundEvents.ARROW_HIT, 1.0F, 1.2F / (self.getRandom().nextFloat() * 0.2F + 0.9F));
+		ci.cancel();
+	}
+
+	/** Призмарин: в воде инерция 1.0 вместо ванильных 0.6 — стрела не тормозит. */
+	@Inject(method = "getWaterInertia", at = @At("RETURN"), cancellable = true)
+	private void fletcher$waterInertia(CallbackInfoReturnable<Float> cir) {
+		if (this.fletcher$aqua) {
+			cir.setReturnValue(1.0F);
+		}
+	}
+
+	/**
+	 * Призмарин: +50% базового урона по водным мобам. Масштабируется до попадания (ваниль умножает
+	 * базу на скорость) и возвращается после, чтобы пробой не бил усиленно всех подряд. Взрыв и
+	 * ветер попадание заменяют — там бонус не нужен вовсе.
+	 */
+	@Inject(method = "onHitEntity", at = @At("HEAD"))
+	private void fletcher$aquaBonus(EntityHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$aqua || this.fletcher$explode || this.fletcher$wind) {
+			return;
+		}
+		if (!hit.getEntity().is(EntityTypeTags.AQUATIC)) {
+			return;
+		}
+		AbstractArrowInvoker arrow = (AbstractArrowInvoker) (Object) this;
+		this.fletcher$baseBeforeAqua = arrow.fletcher$getBaseDamage();
+		arrow.fletcher$setBaseDamage(this.fletcher$baseBeforeAqua * FletcherArrows.AQUA_DAMAGE_MULTIPLIER);
+		this.fletcher$aquaBoosted = true;
+	}
+
+	@Inject(method = "onHitEntity", at = @At("RETURN"))
+	private void fletcher$aquaRestore(EntityHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$aquaBoosted) {
+			return;
+		}
+		this.fletcher$aquaBoosted = false;
+		((AbstractArrowInvoker) (Object) this).fletcher$setBaseDamage(this.fletcher$baseBeforeAqua);
+	}
+
 	@Inject(method = "onHitEntity", at = @At("HEAD"))
 	private void fletcher$rememberDirection(EntityHitResult hit, CallbackInfo ci) {
 		Vec3 motion = ((AbstractArrow) (Object) this).getDeltaMovement().multiply(1.0, 0.0, 1.0);
@@ -207,6 +343,10 @@ public abstract class AbstractArrowMixin {
 		}
 		if (this.fletcher$glow > 0) {
 			target.addEffect(new MobEffectInstance(MobEffects.GLOWING, this.fletcher$glow, 0));
+		}
+		// смола: Slowness II; длительность зажата при чтении, обычные зельевые стрелы поверх не мешают
+		if (this.fletcher$slow > 0) {
+			target.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, this.fletcher$slow, 1));
 		}
 		// ваниль при нулевом горизонтальном направлении не толкает вовсе — не добавляем «подскок»
 		if (this.fletcher$knockback > 0.0F && (this.fletcher$dirX != 0.0 || this.fletcher$dirZ != 0.0)) {
@@ -361,6 +501,11 @@ public abstract class AbstractArrowMixin {
 			this.fletcher$explode = false;
 			this.fletcher$explodeFire = false;
 			this.fletcher$knockback = 0.0F;
+			this.fletcher$slow = 0;
+			this.fletcher$aqua = false;
+			this.fletcher$wind = false;
+			this.fletcher$bounce = 0;
+			this.fletcher$aquaBoosted = false;
 			// стек переписали на обычную стрелу (креатив, /data, чужой мод): возвращаем ванильную базу,
 			// иначе наш урон остался бы навсегда — но только если мы его сами и ставили, иначе
 			// затрём масштабирование от «Силы» лука
@@ -380,6 +525,10 @@ public abstract class AbstractArrowMixin {
 		this.fletcher$explode = FletcherArrows.explodes(arrow);
 		this.fletcher$explodeFire = FletcherArrows.explodesFire(arrow);
 		this.fletcher$knockback = FletcherArrows.knockbackOf(arrow);
+		this.fletcher$slow = FletcherArrows.slowOf(arrow);
+		this.fletcher$aqua = FletcherArrows.aquaOf(arrow);
+		this.fletcher$wind = FletcherArrows.windOf(arrow);
+		this.fletcher$bounce = FletcherArrows.bouncesOf(arrow);
 		self.setBaseDamage(FletcherArrows.baseDamageOf(arrow));
 		// огненное древко: стрела должна гореть сама, иначе ваниль не подожжёт цель.
 		// 600 тиков — больше, чем летит стрела; вода и дождь тушат её штатно (clearFire в тике)
@@ -387,12 +536,12 @@ public abstract class AbstractArrowMixin {
 			self.setRemainingFireTicks(600);
 		}
 		// не ослабляем зачарование: у арбалета с «Пробиванием» уровень уже выставлен конструктором.
-		// У взрывной стрелы наоборот — обнуляем: она исчезает на первом контакте.
+		// У взрывной и ветряной стрелы наоборот — обнуляем: они исчезают на первом контакте.
 		int pierce = Math.max(self.getPierceLevel(), FletcherArrows.pierceOf(arrow));
-		if (this.fletcher$explode) {
+		if (this.fletcher$explode || this.fletcher$wind) {
 			pierce = 0;
 		}
-		if (pierce > 0 || this.fletcher$explode) {
+		if (pierce > 0 || this.fletcher$explode || this.fletcher$wind) {
 			((AbstractArrowInvoker) self).fletcher$setPierceLevel((byte) pierce);
 		}
 	}
