@@ -208,11 +208,11 @@ inventory. Only items in `minecraft:arrows` go in, each slot holds a stack. **Ri
 selects it as the active arrow (the contents do not move), **left-click** takes and places stacks as
 in vanilla, shift-click moves stacks to and from the inventory. The vanilla hopper screen cannot
 highlight a slot from the server, so the choice is confirmed by the action bar and the quiver tooltip.
-The active slot may be empty: the bow then falls back to ordinary arrows from the inventory. Hold the
-quiver in the **main hand** to open the screen, or keep a bow/crossbow in the main hand (or an empty
-hand) and **sneak-use** with the quiver in the offhand — the weapon is not disturbed. Food, blocks,
-a trident and other usable items keep their vanilla sneak-use. Closing the screen merges identical
-arrow stacks into the earliest slots, so five slots are not spent on the same arrow.
+The active slot may be empty: the bow then falls back to ordinary arrows from the inventory. Select the
+quiver in the hotbar (main hand) and **right-click** to open the screen — no other gesture opens an
+existing quiver. A click on an interactive block (a chest, the fletching table) goes to that block
+first. Closing the screen merges identical arrow stacks into the earliest slots, so five slots are not
+spent on the same arrow.
 
 While the quiver is in the hotbar (0-8), a bow or crossbow draws from its active slot instead of the
 inventory. The projectile is a copy of that stack, so every fletcher stat applies, and exactly one
