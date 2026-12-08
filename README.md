@@ -16,7 +16,7 @@ not know the id. The title is `{"translate": "fletcher.table", "fallback": "Ст
 | 0 | feather | feather, paper, leather, phantom membrane |
 | 1 | shaft | stick, bamboo, blaze rod, bone |
 | 2 | head | flint, copper/iron/gold nugget, iron ingot, amethyst shard, diamond, resin clump, prismarine shard |
-| 3 | addon (optional) | gunpowder, wind charge, slime ball |
+| 3 | addon (optional) | gunpowder, wind charge, slime ball, echo shard, snowball |
 | 4 | result: 4 arrows per set | — |
 
 The order is strict: a slot takes only its own role. A part of the wrong role does not go in by
@@ -86,12 +86,18 @@ stick) deliberately get nothing — they stay the cheap filler:
 
 Specials stack: membrane + blaze rod is a gliding fire arrow, amethyst + piercing 3 lights up a whole
 line of mobs. They travel in the arrow's own `custom_data.fletcher` (`ignite`, `gravity`, `glow`,
-`fire`, `break`, `knockback`, `slow`, `aqua`, plus the addon keys `explode`, `wind`, `bounce`), so an
-old arrow without those keys is simply a plain fletcher arrow, and every number read is clamped to
-what an honest arrow can do (ignite ≤ 30 s, gravity 0.005..0.05, glow ≤ 1200 ticks, knockback ≤ 2 =
-Punch II, slow ≤ 100 ticks = 5 s, bounce 0..2 — Punch on the bow adds on top by itself). The flags
-(`fire`, `break`, `aqua`, `wind`, `explode`) have nothing to clamp: forging them takes `/give` or
-creative, i.e. an operator.
+`fire`, `break`, `knockback`, `slow`, `aqua`, plus the addon keys `explode`, `wind`, `bounce`, `sonar`,
+`snow`), so an old arrow without those keys is simply a plain fletcher arrow, and every number read is
+clamped to what an honest arrow can do (ignite ≤ 30 s, gravity 0.005..0.05, glow ≤ 1200 ticks,
+knockback ≤ 2 = Punch II, slow ≤ 100 ticks = 5 s, bounce 0..2 — Punch on the bow adds on top by
+itself). The flags (`fire`, `break`, `aqua`, `wind`, `explode`, `sonar`, `snow`) have nothing to
+clamp: forging them takes `/give` or creative, i.e. an operator.
+
+**Close range.** Any arrow shot by a player deals **half** damage when the target is closer than
+3 blocks to the shooter at the moment of impact. The check uses the arrow's owner, not the arrow
+item, so vanilla arrows and crossbow bolts obey it too; skeleton and dispenser arrows are unaffected.
+It scales the base damage, so the bow's Power is halved with it, and it stacks with the prismarine
+bonus (×1.5 aquatic × 0.5 close = ×0.75 at point-blank).
 
 On-hit specials hang off `doPostHurtEffects`, which vanilla calls only inside the branch where the
 damage actually went through. So the second arrow of a multishot volley, an arrow stopped by i-frames,
@@ -143,6 +149,8 @@ Slot 3 takes one optional addon and changes no stats; an empty slot is a normal 
 | gunpowder | gunpowder | explodes on contact with a block or an entity, destroys the arrow |
 | wind charge | wind charge | a vanilla wind burst — knockback only, no damage and no broken blocks |
 | slime ball | slime ball | ricochets off blocks twice before sticking |
+| echo shard | echo shard | sonar: glows the target and every mob within 8 blocks for 5 s |
+| snowball | snowball | puts out fire in a 3×3 around the impact and clears the target's fire |
 
 **Gunpowder** replaces the ordinary hit: the arrow deals no separate arrow damage and applies no
 on-hit part specials, it just explodes and is spent. Explosion power is 0.8 — the ghast's
@@ -175,6 +183,15 @@ contact is an ordinary vanilla stick, sound and pickup included. Entities are no
 still damages and can pierce as usual. An **iron ingot** head takes priority: the arrow does not
 bounce, it breaks the block and is spent, as described above.
 
+**Echo shard** is a sonar: on any impact it glows the hit entity and every other living mob in a
+sphere of 8 blocks around the impact for 5 s (100 ticks), so one arrow maps a cave. The shooter is not
+lit. The directly hit entity is lit even if it is too fresh for an entity query; the area scan is a
+normal `getEntitiesOfClass` with vanilla glowing, so it obeys whatever a mod does with that effect.
+
+**Snowball** puts out fire in the 3×3×3 box around the impact block and clears the target's fire on an
+entity hit. It does not place snow or water and does not touch lava. A snowball addon suppresses a
+**flint** head's ignition — the addon wins, so the arrow cannot light the block it just extinguished.
+
 Arrows crafted before 1.5.0 may still carry the removed `harpoon` tag and the old
 «Притягивает к блоку» name/lore: nothing reads that tag any more, so they fly as ordinary fletcher
 arrows with their stats and do not pull.
@@ -192,14 +209,17 @@ selects it as the active arrow (the contents do not move), **left-click** takes 
 in vanilla, shift-click moves stacks to and from the inventory. The vanilla hopper screen cannot
 highlight a slot from the server, so the choice is confirmed by the action bar and the quiver tooltip.
 The active slot may be empty: the bow then falls back to ordinary arrows from the inventory. Hold the
-quiver in the **main hand** to open the screen.
+quiver in the **main hand** to open the screen, or keep a bow/crossbow in the main hand (or an empty
+hand) and **sneak-use** with the quiver in the offhand — the weapon is not disturbed. Food, blocks,
+a trident and other usable items keep their vanilla sneak-use. Closing the screen merges identical
+arrow stacks into the earliest slots, so five slots are not spent on the same arrow.
 
 While the quiver is in the hotbar (0-8), a bow or crossbow draws from its active slot instead of the
 inventory. The projectile is a copy of that stack, so every fletcher stat applies, and exactly one
 arrow is spent per shot; Infinity, creative and the extra multishot projectiles spend nothing, as in
 vanilla. A quiver in the main inventory is ignored; with several quivers the first hotbar one with a
 non-empty active slot wins. Right-click with the quiver in the main hand opens the screen again. The
-tooltip shows the active arrow and how many slots are filled.
+tooltip shows the active slot number, the active arrow and how many slots are filled.
 
 Contents live in the vanilla `container` component (five `ItemStack`s), the active index in
 `custom_data.fletcher_quiver.active`, and `custom_data.fletcher_quiver.quiver` marks the item. Nothing

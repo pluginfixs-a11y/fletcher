@@ -626,6 +626,9 @@ public final class SelfTest {
 		boolean ricochetBounces;
 		boolean resinSlows;
 		boolean aquaHitsWater;
+		boolean sonarGlows;
+		boolean snowExtinguishes;
+		boolean closeRangeHalves;
 		boolean ironFlight;
 		boolean explodesBlock;
 		boolean explodesEntity;
@@ -945,6 +948,91 @@ public final class SelfTest {
 			aquaHitsWater = squidLoss > dryLoss + 0.5F
 				&& Math.abs(waterInertiaValue - 1.0F) < 1.0E-6F && aquaRestored;
 
+			// эхо-осколок: сонар подсвечивает цель. Площадь до онбординга секций не видна, поэтому
+			// проверяем прямую цель, которую миксин красит без запроса
+			ItemStack echoy = FletcherArrows.build(
+				new ItemStack(Items.FEATHER), new ItemStack(Items.STICK), new ItemStack(Items.IRON_NUGGET),
+				new ItemStack(Items.ECHO_SHARD));
+			Arrow sonarArrow = new Arrow(level, 0.0D, 128.0D, 0.0D, echoy, new ItemStack(Items.BOW));
+			Pig pinged = pig(level, spawned);
+			sonarArrow.setDeltaMovement(1.0, 0.0, 0.0);
+			hit(sonarArrow, pinged);
+			sonarGlows = pinged.hasEffect(MobEffects.GLOWING)
+				&& pinged.getEffect(MobEffects.GLOWING).getDuration() >= 90;
+			sonarArrow.discard();
+
+			// снежок: тушит огонь в 3×3 вокруг блока и снимает горение с цели
+			ItemStack snowy = FletcherArrows.build(
+				new ItemStack(Items.FEATHER), new ItemStack(Items.STICK), new ItemStack(Items.IRON_NUGGET),
+				new ItemStack(Items.SNOWBALL));
+			level.setBlock(stone, Blocks.STONE.defaultBlockState(), 3);
+			BlockPos fireA = stone.above();
+			BlockPos fireB = stone.above().east();
+			level.setBlock(fireA, Blocks.FIRE.defaultBlockState(), 3);
+			level.setBlock(fireB, Blocks.FIRE.defaultBlockState(), 3);
+			Arrow snowArrow = new Arrow(level, 0.0D, 201.0D, 0.0D, snowy, new ItemStack(Items.BOW));
+			hitBlock(snowArrow, new BlockHitResult(new Vec3(1000.5, 201.0, 1000.5), Direction.UP, stone, false));
+			boolean blockFireOut = level.getBlockState(fireA).isAir() && level.getBlockState(fireB).isAir();
+			snowArrow.discard();
+			Pig burningPig = pig(level, spawned);
+			burningPig.igniteForSeconds(10.0F);
+			Arrow snowEntity = new Arrow(level, 0.0D, 128.0D, 0.0D, snowy, new ItemStack(Items.BOW));
+			snowEntity.setDeltaMovement(1.0, 0.0, 0.0);
+			hit(snowEntity, burningPig);
+			snowExtinguishes = blockFireOut && burningPig.getRemainingFireTicks() == 0;
+			snowEntity.discard();
+			level.setBlock(fireA, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(fireB, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(stone, Blocks.AIR.defaultBlockState(), 3);
+
+			// ближний выстрел: цель ближе 3 блоков к стрелку-игроку — половина урона.
+			// Наконечник — кремень: база ровно 2.0, иначе округление вверх спутает сравнение
+			ItemStack closeStack = FletcherArrows.build(
+				new ItemStack(Items.FEATHER), new ItemStack(Items.STICK), new ItemStack(Items.FLINT));
+			Pig nearPig = pig(level, spawned);
+			nearPig.setPos(owner.getX() + 1.0D, owner.getY(), owner.getZ());
+			Pig farPig = pig(level, spawned);
+			farPig.setPos(owner.getX() + 5.0D, owner.getY(), owner.getZ());
+			Arrow closeArrow = new Arrow(level, 0.0D, 128.0D, 0.0D, closeStack, new ItemStack(Items.BOW));
+			closeArrow.setOwner(owner);
+			closeArrow.setDeltaMovement(1.0, 0.0, 0.0);
+			float nearBefore = nearPig.getHealth();
+			hit(closeArrow, nearPig);
+			float nearLoss = nearBefore - nearPig.getHealth();
+			closeArrow.discard();
+			Arrow farArrow = new Arrow(level, 0.0D, 128.0D, 0.0D, closeStack, new ItemStack(Items.BOW));
+			farArrow.setOwner(owner);
+			farArrow.setDeltaMovement(1.0, 0.0, 0.0);
+			float farBefore = farPig.getHealth();
+			hit(farArrow, farPig);
+			float farLoss = farBefore - farPig.getHealth();
+			farArrow.discard();
+
+			// правило действует и на ванильную стрелу: проверка по владельцу, а не по предмету
+			Pig nearVanilla = pig(level, spawned);
+			nearVanilla.setPos(owner.getX() + 1.0D, owner.getY(), owner.getZ());
+			Pig farVanilla = pig(level, spawned);
+			farVanilla.setPos(owner.getX() + 5.0D, owner.getY(), owner.getZ());
+			Arrow nearPlain = new Arrow(level, 0.0D, 128.0D, 0.0D,
+				new ItemStack(Items.ARROW), new ItemStack(Items.BOW));
+			nearPlain.setOwner(owner);
+			nearPlain.setDeltaMovement(1.0, 0.0, 0.0);
+			float nearPlainBefore = nearVanilla.getHealth();
+			hit(nearPlain, nearVanilla);
+			float nearPlainLoss = nearPlainBefore - nearVanilla.getHealth();
+			nearPlain.discard();
+			Arrow farPlain = new Arrow(level, 0.0D, 128.0D, 0.0D,
+				new ItemStack(Items.ARROW), new ItemStack(Items.BOW));
+			farPlain.setOwner(owner);
+			farPlain.setDeltaMovement(1.0, 0.0, 0.0);
+			float farPlainBefore = farVanilla.getHealth();
+			hit(farPlain, farVanilla);
+			float farPlainLoss = farPlainBefore - farVanilla.getHealth();
+			farPlain.discard();
+			closeRangeHalves = nearLoss > 0.0F && Math.abs(farLoss - nearLoss * 2.0F) < 1.0E-3F
+				&& nearPlainLoss > 0.0F
+				&& Math.abs(farPlainLoss - nearPlainLoss * 2.0F) < 1.0E-3F;
+
 			// настоящий полёт: проверяется не только прямой вызов onHitBlock, но и то, что стрела
 			// долетает сама, ломает блок и исчезает в тике попадания. Столб над целью чистим:
 			// на тестовом мире с высоким рельефом стрела иначе воткнулась бы в него.
@@ -1125,7 +1213,8 @@ public final class SelfTest {
 				+ "без владельца не ломает {}, граница мира {}, приключение {}, вето {}, улей {}, в полёте {}, "
 				+ "порох блок {}, порох сущность {}, порох полёт {}, огненный взрыв {}, "
 				+ "алмаз пробивание {}, лор {}, без свойств у дешёвых {}, зажим подделки {}, "
-				+ "ветер {}, слизь {}, смола {}, призмарин {}, обычная стрела {}",
+				+ "ветер {}, слизь {}, смола {}, призмарин {}, сонар {}, снежок {}, ближний {}, "
+				+ "обычная стрела {}",
 			ok(glide), ok(lit), burntTicks, ok(glows), push, vanillaPush, ok(noEffectInIFrames),
 			ok(ownerlessBurns), ok(noDownPush), ok(firePlaced), ok(fireRespectsOwner),
 			ok(ironHalves), ok(ironBreaks), ok(ironSpends), ok(ironSparesUnbreakable),
@@ -1133,6 +1222,7 @@ public final class SelfTest {
 			ok(ironRespectsVeto), ok(beeNestBreaks), ok(ironFlight), ok(explodesBlock), ok(explodesEntity), ok(explodesFlight), ok(explodesFireWire),
 			ok(diamondPierce), ok(loreLines), ok(noSpecialForCheap), ok(clampedSpecials),
 			ok(windPushes), ok(ricochetBounces), ok(resinSlows), ok(aquaHitsWater),
+			ok(sonarGlows), ok(snowExtinguishes), ok(closeRangeHalves),
 			ok(vanillaPlain));
 		return glide && lit && ignites && glows && push > vanillaPush + 0.5 && noEffectInIFrames
 			&& ownerlessBurns && noDownPush && firePlaced && fireRespectsOwner
@@ -1141,6 +1231,7 @@ public final class SelfTest {
 			&& beeNestBreaks && ironFlight
 			&& explodesBlock && explodesEntity && explodesFlight && explodesFireWire
 			&& windPushes && ricochetBounces && resinSlows && aquaHitsWater
+			&& sonarGlows && snowExtinguishes && closeRangeHalves
 			&& diamondPierce && loreLines && noSpecialForCheap && clampedSpecials && vanillaPlain;
 	}
 
@@ -1336,18 +1427,43 @@ public final class SelfTest {
 			&& droppedAgain.isEmpty()
 			&& Quiver.contents(doomedSecond).stream().allMatch(ItemStack::isEmpty);
 
+		// закрытие схлопывает одинаковые стрелы; активный слот переезжает вместе со стопкой
+		ItemStack merging = Quiver.create();
+		QuiverInventory mergeInventory = new QuiverInventory(merging);
+		mergeInventory.setItem(0, fletcherArrow.copyWithCount(20));
+		mergeInventory.setItem(1, fletcherArrow.copyWithCount(30));
+		mergeInventory.setItem(2, fletcherArrow.copyWithCount(40));
+		mergeInventory.setActive(1);
+		mergeInventory.compact();
+		var merged = Quiver.contents(merging);
+		boolean compacted = merged.get(0).getCount() == 64
+			&& merged.get(1).isEmpty()
+			&& merged.get(2).getCount() == 26
+			&& Quiver.active(merging) == 0;
+
+		// имя/лор: активный слот и количество видны в тултипе
+		ItemStack labeled = Quiver.create();
+		QuiverInventory labeledInventory = new QuiverInventory(labeled);
+		labeledInventory.setItem(2, fletcherArrow.copyWithCount(7));
+		labeledInventory.setActive(2);
+		ItemLore quiverLore = labeled.get(DataComponents.LORE);
+		boolean loreSlot = quiverLore != null
+			&& quiverLore.lines().getFirst().getString().contains("слот 3")
+			&& quiverLore.lines().getFirst().getString().contains("×7");
+
 		boolean ok = created && persisted && arrowsOnly && bundleStoreBlocked && selected && picked && returned
 			&& shiftOut && dragIn && swapIn && dragJunk
 			&& quiverProjectile && consumed && noConsume && fallbackLoose && hotbarOnly && releaseConsumed
-			&& crossbowOk && multishotOk && destruction;
+			&& crossbowOk && multishotOk && destruction && compacted && loreSlot;
 		LOGGER.info("Fletcher: колчан — создание {}, содержимое {}, только стрелы {}, мешок не хранит {}, "
 				+ "ПКМ {}, ЛКМ {}, shift {}, драг {}, SWAP {}, мусор {}, стрела из колчана {}, расход {}, "
 				+ "креатив {}, пустой слот {}, только хотбар {}, выстрел {}, арбалет {}, мультивыстрел {}, "
-				+ "уничтожение {}",
+				+ "уничтожение {}, схлопывание {}, лор {}",
 			ok(created), ok(persisted), ok(arrowsOnly), ok(bundleStoreBlocked),
 			ok(selected), ok(picked && returned), ok(shiftOut), ok(dragIn), ok(swapIn), ok(dragJunk),
 			ok(quiverProjectile), ok(consumed), ok(noConsume), ok(fallbackLoose),
-			ok(hotbarOnly), ok(releaseConsumed), ok(crossbowOk), ok(multishotOk), ok(destruction));
+			ok(hotbarOnly), ok(releaseConsumed), ok(crossbowOk), ok(multishotOk), ok(destruction),
+			ok(compacted), ok(loreSlot));
 		return ok;
 	}
 

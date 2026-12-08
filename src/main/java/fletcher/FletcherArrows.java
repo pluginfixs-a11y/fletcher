@@ -66,6 +66,10 @@ public final class FletcherArrows {
 	public static final String KEY_WIND = "wind";
 	/** Сколько отскоков от блоков осталось; 0 — обычное застревание. */
 	public static final String KEY_BOUNCE = "bounce";
+	/** 1 — сонар: подсвечивает мобов в радиусе 8 блоков. */
+	public static final String KEY_SONAR = "sonar";
+	/** 1 — тушит огонь вокруг попадания и на цели. */
+	public static final String KEY_SNOW = "snow";
 
 	/** Ванильный коэффициент инерции стрелы: {@code AbstractArrow.getAirDrag()}. */
 	public static final float BASE_DRAG = 0.99F;
@@ -82,6 +86,9 @@ public final class FletcherArrows {
 	public static final float BOUNCE_KEEP = 0.7F;
 	/** Бонус призмариновой стрелы по водным мобам. */
 	public static final float AQUA_DAMAGE_MULTIPLIER = 1.5F;
+
+	/** Ближний выстрел слабее: цель ближе 3 блоков к стрелку-игроку. */
+	public static final float CLOSE_RANGE_MULTIPLIER = 0.5F;
 
 	private static final float MIN_DRAG = 0.975F;
 	private static final float MAX_DRAG = 0.997F;
@@ -163,6 +170,10 @@ public final class FletcherArrows {
 			"Взрыв ветра: отбрасывает", AddonType.WIND));
 		ADDONS.put(Items.SLIME_BALL, new Addon("slime_ball", "слизь",
 			"Отскакивает от блоков", AddonType.BOUNCE));
+		ADDONS.put(Items.ECHO_SHARD, new Addon("echo_shard", "эхо-осколок",
+			"Подсвечивает мобов в 8 блоках", AddonType.SONAR));
+		ADDONS.put(Items.SNOWBALL, new Addon("snowball", "снежок",
+			"Тушит огонь вокруг", AddonType.SNOW));
 
 		FEATHER_ITEMS = List.copyOf(FEATHERS.keySet());
 		SHAFT_ITEMS = List.copyOf(SHAFTS.keySet());
@@ -195,7 +206,9 @@ public final class FletcherArrows {
 		NONE,
 		EXPLODE,
 		WIND,
-		BOUNCE
+		BOUNCE,
+		SONAR,
+		SNOW
 	}
 
 	/**
@@ -335,6 +348,8 @@ public final class FletcherArrows {
 		boolean explodes = addon.type() == AddonType.EXPLODE;
 		boolean wind = addon.type() == AddonType.WIND;
 		boolean bounces = addon.type() == AddonType.BOUNCE;
+		boolean sonar = addon.type() == AddonType.SONAR;
+		boolean snow = addon.type() == AddonType.SNOW;
 		float drag = Mth.clamp(BASE_DRAG + feather.drag() + shaft.drag() + head.drag(), MIN_DRAG, MAX_DRAG);
 		float damage = Math.min(MAX_READ_DAMAGE,
 			Math.max(MIN_DAMAGE, BASE_DAMAGE + feather.damage() + shaft.damage() + head.damage()));
@@ -393,6 +408,12 @@ public final class FletcherArrows {
 		}
 		if (bounces) {
 			tag.putInt(KEY_BOUNCE, MAX_BOUNCES);
+		}
+		if (sonar) {
+			tag.putBoolean(KEY_SONAR, true);
+		}
+		if (snow) {
+			tag.putBoolean(KEY_SNOW, true);
 		}
 		CustomData.update(DataComponents.CUSTOM_DATA, out, root -> root.put(NBT_ROOT, tag));
 
@@ -596,6 +617,18 @@ public final class FletcherArrows {
 			return 0;
 		}
 		return Mth.clamp(tag.getIntOr(KEY_BOUNCE, 0), 0, MAX_BOUNCES);
+	}
+
+	/** Сонар: подсветить мобов вокруг попадания. */
+	public static boolean sonarOf(ItemStack arrow) {
+		CompoundTag tag = dataOf(arrow);
+		return tag != null && tag.getBooleanOr(KEY_SONAR, false);
+	}
+
+	/** Снежок: потушить огонь вокруг попадания и на цели. */
+	public static boolean snowOf(ItemStack arrow) {
+		CompoundTag tag = dataOf(arrow);
+		return tag != null && tag.getBooleanOr(KEY_SNOW, false);
 	}
 
 	/** Наша ли это стрела (маркер {@code fletcher} в custom_data). */

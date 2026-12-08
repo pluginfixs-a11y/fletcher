@@ -259,8 +259,9 @@ public final class Quiver {
 
 		List<Component> lore = new ArrayList<>();
 		lore.add(Component.literal(current.isEmpty()
-			? "Активная стрела: —"
-			: "Активная: " + current.getHoverName().getString() + " ×" + current.getCount())
+			? "Активный слот " + (index + 1) + ": —"
+			: "Активный слот " + (index + 1) + ": " + current.getHoverName().getString()
+				+ " ×" + current.getCount())
 			.withStyle(ChatFormatting.GRAY));
 		lore.add(Component.literal("Стрелы: " + filled(items) + "/" + SLOTS).withStyle(ChatFormatting.DARK_GRAY));
 		quiver.set(DataComponents.LORE, new ItemLore(lore));

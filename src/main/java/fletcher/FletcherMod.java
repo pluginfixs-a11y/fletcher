@@ -84,13 +84,34 @@ public class FletcherMod implements ModInitializer {
 					&& player.getUseItem().getItem() instanceof ProjectileWeaponItem) {
 					return InteractionResult.SUCCESS;
 				}
+				// пустая основная рука: клиент присылает левую, sneak+ПКМ открывает колчан
+				ItemStack main = player.getMainHandItem();
+				if (!level.isClientSide() && player.isSecondaryUseActive()
+					&& (main.isEmpty() || main.getItem() instanceof ProjectileWeaponItem)
+					&& Quiver.isQuiver(player.getOffhandItem())
+					&& player instanceof ServerPlayer serverPlayer) {
+					openQuiver(serverPlayer, player.getOffhandItem());
+					return InteractionResult.SUCCESS;
+				}
 				return InteractionResult.PASS;
 			}
 			if (level.isClientSide() || hand != InteractionHand.MAIN_HAND) {
 				return InteractionResult.PASS;
 			}
 			ItemStack held = player.getItemInHand(hand);
-			if (!Quiver.isQuiver(held) || !(player instanceof ServerPlayer serverPlayer)) {
+			if (!(player instanceof ServerPlayer serverPlayer)) {
+				return InteractionResult.PASS;
+			}
+			// колчан в левой руке: sneak+ПКМ с луком/арбалетом открывает его, не отбирая оружие.
+			// Пустая основная рука приходит сюда отдельным OFF_HAND-пакетом; еду, блок и трезубец
+			// не трогаем — у них свой смысл на этот жест.
+			ItemStack offhand = player.getOffhandItem();
+			if (player.isSecondaryUseActive() && Quiver.isQuiver(offhand)
+				&& held.getItem() instanceof ProjectileWeaponItem) {
+				openQuiver(serverPlayer, offhand);
+				return InteractionResult.SUCCESS;
+			}
+			if (!Quiver.isQuiver(held)) {
 				return InteractionResult.PASS;
 			}
 			openQuiver(serverPlayer, held);

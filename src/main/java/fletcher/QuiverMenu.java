@@ -103,9 +103,10 @@ public class QuiverMenu extends HopperMenu {
 	@Override
 	public void removed(Player player) {
 		super.removed(player);
-		// финальное состояние — в предмет; стрелы остаются в нём, а не в меню
+		// финальное состояние — в предмет; стрелы остаются в нём, а не в меню.
+		// Одинаковые стопки схлопываем; compact сам пишет, если что-то слил.
 		this.quiverInventory.reload();
-		this.quiverInventory.setChanged();
+		this.quiverInventory.compact();
 	}
 
 	@Override

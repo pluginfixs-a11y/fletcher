@@ -95,11 +95,15 @@ public abstract class AbstractArrowMixin {
 	private boolean fletcher$wind;
 	@Unique
 	private int fletcher$bounce;
-	/** База до бонуса призмарина: после попадания возвращаем, иначе пробой бил бы всё сильнее. */
 	@Unique
-	private double fletcher$baseBeforeAqua;
+	private boolean fletcher$sonar;
 	@Unique
-	private boolean fletcher$aquaBoosted;
+	private boolean fletcher$snow;
+	/** База до множителей попадания: после возвращаем, иначе пробой бил бы всё сильнее. */
+	@Unique
+	private double fletcher$baseBeforeHit;
+	@Unique
+	private boolean fletcher$damageScaled;
 	@Unique
 	private boolean fletcher$applied;
 	/** Взрыв бьёт сущности вдвое сильнее, не меняя урон по блокам. */
@@ -290,31 +294,117 @@ public abstract class AbstractArrowMixin {
 	}
 
 	/**
-	 * Призмарин: +50% базового урона по водным мобам. Масштабируется до попадания (ваниль умножает
-	 * базу на скорость) и возвращается после, чтобы пробой не бил усиленно всех подряд. Взрыв и
-	 * ветер попадание заменяют — там бонус не нужен вовсе.
+	 * Множители урона до его расчёта: призмарин ×1.5 по водным, ближний выстрел ×0.5, если цель
+	 * ближе 3 блоков к стрелку-игроку. База возвращается после попадания, иначе пробой нёс бы
+	 * множитель дальше по линии. Взрыв и ветер попадание заменяют — там множителей нет.
+	 * <p>
+	 * Ближнее правило не наше свойство стрелы: оно действует на любую стрелу игрока, включая
+	 * ванильную, поэтому проверка владельца стоит вне {@code fletcher$aqua}.
 	 */
 	@Inject(method = "onHitEntity", at = @At("HEAD"))
-	private void fletcher$aquaBonus(EntityHitResult hit, CallbackInfo ci) {
-		if (!this.fletcher$aqua || this.fletcher$explode || this.fletcher$wind) {
+	private void fletcher$scaleDamage(EntityHitResult hit, CallbackInfo ci) {
+		if (this.fletcher$explode || this.fletcher$wind) {
 			return;
 		}
-		if (!hit.getEntity().is(EntityTypeTags.AQUATIC)) {
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel)) {
+			return;
+		}
+		Entity target = hit.getEntity();
+		double multiplier = 1.0;
+		if (this.fletcher$aqua && target.is(EntityTypeTags.AQUATIC)) {
+			multiplier *= FletcherArrows.AQUA_DAMAGE_MULTIPLIER;
+		}
+		Entity owner = self.getOwner();
+		if (owner instanceof Player && owner.distanceToSqr(target) < 9.0) {
+			multiplier *= FletcherArrows.CLOSE_RANGE_MULTIPLIER;
+		}
+		if (multiplier == 1.0) {
 			return;
 		}
 		AbstractArrowInvoker arrow = (AbstractArrowInvoker) (Object) this;
-		this.fletcher$baseBeforeAqua = arrow.fletcher$getBaseDamage();
-		arrow.fletcher$setBaseDamage(this.fletcher$baseBeforeAqua * FletcherArrows.AQUA_DAMAGE_MULTIPLIER);
-		this.fletcher$aquaBoosted = true;
+		this.fletcher$baseBeforeHit = arrow.fletcher$getBaseDamage();
+		arrow.fletcher$setBaseDamage(this.fletcher$baseBeforeHit * multiplier);
+		this.fletcher$damageScaled = true;
 	}
 
 	@Inject(method = "onHitEntity", at = @At("RETURN"))
-	private void fletcher$aquaRestore(EntityHitResult hit, CallbackInfo ci) {
-		if (!this.fletcher$aquaBoosted) {
+	private void fletcher$restoreDamage(EntityHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$damageScaled) {
 			return;
 		}
-		this.fletcher$aquaBoosted = false;
-		((AbstractArrowInvoker) (Object) this).fletcher$setBaseDamage(this.fletcher$baseBeforeAqua);
+		this.fletcher$damageScaled = false;
+		((AbstractArrowInvoker) (Object) this).fletcher$setBaseDamage(this.fletcher$baseBeforeHit);
+	}
+
+	/** Сонар: подсветить цель и всех мобов в 8 блоках от точки попадания. */
+	@Inject(method = "onHitEntity", at = @At("RETURN"))
+	private void fletcher$sonarOnEntity(EntityHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$sonar) {
+			return;
+		}
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel level)) {
+			return;
+		}
+		fletcher$ping(level, hit.getEntity().position(), hit.getEntity());
+	}
+
+	@Inject(method = "onHitBlock", at = @At("RETURN"))
+	private void fletcher$sonarOnBlock(BlockHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$sonar) {
+			return;
+		}
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel level)) {
+			return;
+		}
+		fletcher$ping(level, hit.getLocation(), null);
+	}
+
+	@Unique
+	private void fletcher$ping(ServerLevel level, Vec3 at, Entity direct) {
+		// прямую цель красим без запроса: свежие сущности до онбординга секций не видны
+		if (direct instanceof LivingEntity living) {
+			living.addEffect(new MobEffectInstance(MobEffects.GLOWING, 100, 0));
+		}
+		// шар радиусом 8, без стрелка и без зрителей; куб 17³ задевал бы углы на 13.9 блоков
+		Entity owner = ((AbstractArrow) (Object) this).getOwner();
+		AABB area = new AABB(at, at).inflate(8.0);
+		for (LivingEntity mob : level.getEntitiesOfClass(LivingEntity.class, area,
+			e -> e != owner && e.position().distanceToSqr(at) <= 64.0)) {
+			mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, 100, 0));
+		}
+	}
+
+	/** Снежок: потушить огонь в 3×3 вокруг блока и снять горение с цели. */
+	@Inject(method = "onHitEntity", at = @At("RETURN"))
+	private void fletcher$snowOnEntity(EntityHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$snow) {
+			return;
+		}
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel)) {
+			return;
+		}
+		hit.getEntity().clearFire();
+	}
+
+	@Inject(method = "onHitBlock", at = @At("RETURN"))
+	private void fletcher$snowOnBlock(BlockHitResult hit, CallbackInfo ci) {
+		if (!this.fletcher$snow) {
+			return;
+		}
+		AbstractArrow self = (AbstractArrow) (Object) this;
+		if (!(self.level() instanceof ServerLevel level)) {
+			return;
+		}
+		BlockPos center = hit.getBlockPos();
+		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-1, -1, -1), center.offset(1, 1, 1))) {
+			if (level.getBlockState(pos).getBlock() instanceof BaseFireBlock) {
+				level.removeBlock(pos.immutable(), false);
+			}
+		}
 	}
 
 	@Inject(method = "onHitEntity", at = @At("HEAD"))
@@ -361,7 +451,8 @@ public abstract class AbstractArrowMixin {
 	/** Кремень: стрела поджигает блок, в который воткнулась — как огниво, без своего предмета. */
 	@Inject(method = "onHitBlock", at = @At("RETURN"))
 	private void fletcher$onHitBlock(BlockHitResult hit, CallbackInfo ci) {
-		if (!this.fletcher$fire) {
+		// снежок главнее кремня: иначе порядок RETURN-инъекций решал бы, останется огонь или нет
+		if (!this.fletcher$fire || this.fletcher$snow) {
 			return;
 		}
 		AbstractArrow self = (AbstractArrow) (Object) this;
@@ -505,7 +596,9 @@ public abstract class AbstractArrowMixin {
 			this.fletcher$aqua = false;
 			this.fletcher$wind = false;
 			this.fletcher$bounce = 0;
-			this.fletcher$aquaBoosted = false;
+			this.fletcher$sonar = false;
+			this.fletcher$snow = false;
+			this.fletcher$damageScaled = false;
 			// стек переписали на обычную стрелу (креатив, /data, чужой мод): возвращаем ванильную базу,
 			// иначе наш урон остался бы навсегда — но только если мы его сами и ставили, иначе
 			// затрём масштабирование от «Силы» лука
@@ -529,6 +622,8 @@ public abstract class AbstractArrowMixin {
 		this.fletcher$aqua = FletcherArrows.aquaOf(arrow);
 		this.fletcher$wind = FletcherArrows.windOf(arrow);
 		this.fletcher$bounce = FletcherArrows.bouncesOf(arrow);
+		this.fletcher$sonar = FletcherArrows.sonarOf(arrow);
+		this.fletcher$snow = FletcherArrows.snowOf(arrow);
 		self.setBaseDamage(FletcherArrows.baseDamageOf(arrow));
 		// огненное древко: стрела должна гореть сама, иначе ваниль не подожжёт цель.
 		// 600 тиков — больше, чем летит стрела; вода и дождь тушат её штатно (clearFire в тике)

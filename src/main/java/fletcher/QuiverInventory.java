@@ -122,6 +122,43 @@ public class QuiverInventory implements Container {
 		return !stack.isEmpty() && stack.is(ItemTags.ARROWS);
 	}
 
+	/**
+	 * Схлопнуть одинаковые стрелы в ранние слоты: пять слотов не должны тратиться на одну и ту же
+	 * стрелу. Активный слот переезжает вместе со стопкой, если она уехала целиком.
+	 */
+	public void compact() {
+		boolean changed = false;
+		for (int i = 1; i < Quiver.SLOTS; i++) {
+			ItemStack source = this.items.get(i);
+			if (source.isEmpty()) {
+				continue;
+			}
+			for (int j = 0; j < i && !source.isEmpty(); j++) {
+				ItemStack target = this.items.get(j);
+				if (target.isEmpty() || !ItemStack.isSameItemSameComponents(target, source)) {
+					continue;
+				}
+				int room = getMaxStackSize(target) - target.getCount();
+				if (room <= 0) {
+					continue;
+				}
+				int moved = Math.min(room, source.getCount());
+				target.grow(moved);
+				source.shrink(moved);
+				changed = true;
+				if (source.isEmpty()) {
+					this.items.set(i, ItemStack.EMPTY);
+					if (this.active == i) {
+						this.active = j;
+					}
+				}
+			}
+		}
+		if (changed) {
+			setChanged();
+		}
+	}
+
 	@Override
 	public void setChanged() {
 		Quiver.write(this.quiver, this.items, this.active);
