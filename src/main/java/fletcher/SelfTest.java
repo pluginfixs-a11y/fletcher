@@ -1381,8 +1381,8 @@ public final class SelfTest {
 		tryLoad.setAccessible(true);
 		boolean loaded = (boolean) tryLoad.invoke(null, player, crossbow);
 		ChargedProjectiles charged = crossbow.get(DataComponents.CHARGED_PROJECTILES);
-		ItemStack chargedArrow = charged == null || charged.itemCopies().isEmpty()
-			? ItemStack.EMPTY : charged.itemCopies().get(0);
+		List<ItemStack> chargedCopies = charged == null ? List.of() : charged.itemCopies().toList();
+		ItemStack chargedArrow = chargedCopies.isEmpty() ? ItemStack.EMPTY : chargedCopies.get(0);
 		boolean crossbowOk = loaded && CrossbowItem.isCharged(crossbow)
 			&& chargedArrow.getCount() == 1
 			&& Quiver.sourceSlot(chargedArrow) == -1
@@ -1398,10 +1398,11 @@ public final class SelfTest {
 		player.setItemInHand(InteractionHand.MAIN_HAND, multishot);
 		boolean multiLoaded = (boolean) tryLoad.invoke(null, player, multishot);
 		ChargedProjectiles multi = multishot.get(DataComponents.CHARGED_PROJECTILES);
-		boolean multishotOk = multiLoaded && multi != null && multi.itemCopies().size() == 3
-			&& multi.itemCopies().get(0).get(DataComponents.INTANGIBLE_PROJECTILE) == null
-			&& multi.itemCopies().get(1).get(DataComponents.INTANGIBLE_PROJECTILE) != null
-			&& multi.itemCopies().get(2).get(DataComponents.INTANGIBLE_PROJECTILE) != null
+		List<ItemStack> multiCopies = multi == null ? List.of() : multi.itemCopies().toList();
+		boolean multishotOk = multiLoaded && multi != null && multiCopies.size() == 3
+			&& multiCopies.get(0).get(DataComponents.INTANGIBLE_PROJECTILE) == null
+			&& multiCopies.get(1).get(DataComponents.INTANGIBLE_PROJECTILE) != null
+			&& multiCopies.get(2).get(DataComponents.INTANGIBLE_PROJECTILE) != null
 			&& Quiver.contents(quiver).get(0).isEmpty();
 
 		// уничтожение (лава/огонь/кактус): CONTAINER очищается, содержимое уходит в ItemUtils.

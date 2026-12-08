@@ -1,6 +1,6 @@
 # Fletcher Table
 
-Server-side Fabric mod for Minecraft **26.2**. The vanilla fletching table opens a hopper-shaped
+Server-side Fabric mod for Minecraft **26.3**. The vanilla fletching table opens a hopper-shaped
 workbench where an arrow is assembled from three parts — feather, shaft, head — and every part
 changes the arrow's damage, range and piercing. Vanilla clients need nothing installed.
 

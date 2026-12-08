@@ -7,6 +7,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Prediction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -294,7 +295,7 @@ public class FletcherMenu extends HopperMenu {
 
 		if (intoInventory) {
 			if (!player.getInventory().add(giving) && !giving.isEmpty()) {
-				player.drop(giving, false);
+				player.drop(giving, false, Prediction.SERVER_ONLY);
 			}
 		} else {
 			if (!this.getCarried().isEmpty()) {
@@ -324,7 +325,7 @@ public class FletcherMenu extends HopperMenu {
 			ItemStack copy = stack.copy();
 			this.fletcher.setItem(i, ItemStack.EMPTY);
 			if (!player.getInventory().add(copy) && !copy.isEmpty()) {
-				player.drop(copy, false);
+				player.drop(copy, false, Prediction.SERVER_ONLY);
 			}
 		}
 		this.fletcher.clearContent();
